@@ -7,7 +7,7 @@ additionnels et le cycle de vie. L'IAM est rehydrate depuis ces tables au demarr
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.shared.models.base import Base, new_id
@@ -25,6 +25,33 @@ class Project(Base):
     name: Mapped[str] = mapped_column(String(128))
     owner_id: Mapped[str] = mapped_column(String(36), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    # VISIBILITE PUBLIQUE. Un projet est prive par defaut, et c'est la seule
+    # valeur sure : rendre public par defaut exposerait tous les projets deja
+    # crees au moment de la migration.
+    #
+    # QUI LA LEVE : le PROPRIETAIRE, et lui seul. Pas un membre, meme avec
+    # tous les droits ; pas un administrateur. Montrer un projet au monde
+    # n'est pas une operation d'exploitation, c'est une decision de la
+    # personne qui en repond -- la meme regle que le renommage et la
+    # suppression (R7 : la propriete ne se transfere pas).
+    #
+    # `server_default` est indispensable et pas decoratif : sans lui, les
+    # lignes deja en base recoivent NULL et `is_public` devient un booleen a
+    # trois valeurs, ou l'absence ne vaut ni vrai ni faux.
+    #
+    # `false()` et non la chaine "0" : PostgreSQL -- la base de production --
+    # refuse "0" pour une colonne booleenne, la ou SQLite l'accepte. Ecrire
+    # "0" aurait donc passe les tests et casse la migration en production.
+    is_public: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+
+    # Le texte montre sur la vitrine. `name` seul ne fait pas une vitrine : un
+    # visiteur lit une liste de noms sans savoir ce que chaque projet fait.
+    # Facultatif, parce qu'un projet peut etre rendu public avant d'etre
+    # decrit -- la page affiche alors le nom seul, et ne comble pas le vide.
+    public_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Membership(Base):

@@ -36,6 +36,8 @@ from app.features.projects.schemas import (
     MemberRightsUpdateIn,
     ProjectMemberOut,
     ProjectOut,
+    ProjectUpdateIn,
+    PublicProjectOut,
 )
 from app.features.shares.service import revoke_received_by_project
 from app.features.vms.service import delete_vm_infrastructure
@@ -80,6 +82,8 @@ def _project_out(project: Project, user_id: str) -> ProjectOut:
         owner_id=project.owner_id,
         current_user_role=role,
         created_at=project.created_at,
+        is_public=project.is_public,
+        public_summary=project.public_summary,
     )
 
 
@@ -170,17 +174,58 @@ async def get_project(
     return _project_out(project, identity.user_id)
 
 
-async def rename_project(
-    db: Session, iam: IamPort, identity: Identity, project_id: str, name: str
+async def update_project(
+    db: Session, iam: IamPort, identity: Identity, project_id: str, body: ProjectUpdateIn
 ) -> ProjectOut:
-    """F12 : renomme un projet. Reserve au proprietaire."""
+    """F12 : renomme un projet et/ou change sa visibilite. Reserve au proprietaire.
+
+    POURQUOI LE PROPRIETAIRE ET PAS UN MEMBRE AVEC LES DROITS. Les droits fins
+    d'IAM decrivent ce qu'on peut faire AVEC les ressources du projet : creer
+    une VM, l'allumer, la partager. Publier le projet ne touche aucune
+    ressource -- cela expose le NOM du projet a des visiteurs non
+    authentifies. C'est une decision de la personne qui en repond, au meme
+    titre que le renommage et la suppression, et la propriete ne se transfere
+    pas (R7). Un administrateur ne l'a pas non plus : il traite les demandes,
+    il ne decide pas de ce qu'un etudiant montre au monde.
+
+    « CHAMP OMIS » ET « CHAMP A NULL » SONT DISTINGUES ici, via
+    « model_fields_set ». Sans cette distinction, un renommage aurait efface le
+    resume public : le corps « {"name": "..."} » porte « public_summary = None »
+    par defaut, et l'ecrire tel quel aurait vide le texte sans que personne le
+    demande.
+    """
     project = _project(db, project_id)
     await _must_be_member(iam, identity.user_id, project_id)
     if project.owner_id != identity.user_id:
-        raise AppError(ErrorCode.FORBIDDEN, "Seul le proprietaire peut renommer le projet.")
-    _ensure_unique_name(db, project.owner_id, name, exclude_id=project.id)
-    old_name = project.name
-    project.name = name
+        raise AppError(ErrorCode.FORBIDDEN, "Seul le proprietaire peut modifier le projet.")
+
+    fournis = body.model_fields_set
+    changements: dict[str, object] = {}
+
+    if "name" in fournis and body.name is not None and body.name != project.name:
+        _ensure_unique_name(db, project.owner_id, body.name, exclude_id=project.id)
+        changements["old_name"] = project.name
+        changements["name"] = body.name
+        project.name = body.name
+
+    if "is_public" in fournis and body.is_public is not None and body.is_public != project.is_public:
+        changements["is_public"] = body.is_public
+        project.is_public = body.is_public
+
+    if "public_summary" in fournis and body.public_summary != project.public_summary:
+        # Trace qu'il a change, SANS recopier le texte dans le journal d'audit :
+        # un resume peut faire mille caracteres, et le journal sert a savoir
+        # qui a change quoi et quand, pas a archiver des redactions.
+        changements["public_summary_defini"] = body.public_summary is not None
+        project.public_summary = body.public_summary
+
+    if not changements:
+        # Rien a ecrire : on ne consigne pas une modification qui n'a pas eu
+        # lieu. Un corps vide ou identique rend le projet tel quel, sans 400 --
+        # c'est idempotent, et un client qui renvoie son etat courant ne doit
+        # pas recevoir une erreur.
+        return _project_out(project, identity.user_id)
+
     try:
         db.commit()
     except IntegrityError:
@@ -190,13 +235,49 @@ async def rename_project(
     record_audit(
         db,
         actor_id=identity.user_id,
-        action="project.renamed",
+        action="project.updated",
         entity_type="project",
         entity_id=project.id,
-        data={"old_name": old_name, "name": name},
+        data=changements,
     )
     db.commit()
     return _project_out(project, identity.user_id)
+
+
+def list_public_projects(db: Session, params: PageParams) -> Page[PublicProjectOut]:
+    """La vitrine : les projets que leurs proprietaires ont rendus publics.
+
+    AUCUNE AUTHENTIFICATION, donc aucune fuite toleree. La requete filtre sur
+    « is_public » en base et ne joint rien : ni membres, ni VM, ni reseaux.
+    Un visiteur ne doit pas pouvoir deduire combien de machines tourne un
+    projet, ni qui y travaille.
+
+    Le tri est par date de creation DECROISSANTE puis par identifiant. Le
+    second critere n'est pas decoratif : deux projets crees dans la meme
+    seconde s'ordonneraient autrement d'une page a l'autre, et un visiteur
+    verrait le meme projet deux fois en paginant.
+    """
+    statement = (
+        select(Project)
+        .where(Project.is_public.is_(True))
+        .order_by(Project.created_at.desc(), Project.id)
+    )
+    rows, total = paginate(db, statement, params)
+    return Page.build([PublicProjectOut.model_validate(row) for row in rows], total, params)
+
+
+def get_public_project(db: Session, project_id: str) -> PublicProjectOut:
+    """Un projet publie, par identifiant, sans authentification.
+
+    UN PROJET PRIVE REND 404, PAS 403. Un 403 confirmerait au visiteur que ce
+    projet existe : en essayant des identifiants, on apprendrait lesquels sont
+    reels. « Introuvable » est la seule reponse qui ne distingue pas « ce
+    projet n'existe pas » de « ce projet n'est pas publie ».
+    """
+    project = db.get(Project, project_id)
+    if project is None or not project.is_public:
+        raise AppError(ErrorCode.NOT_FOUND, "Projet introuvable.")
+    return PublicProjectOut.model_validate(project)
 
 
 async def _delete_project_resources(

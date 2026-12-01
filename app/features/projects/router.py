@@ -31,12 +31,27 @@ from app.features.projects.schemas import (
     ProjectMemberOut,
     ProjectOut,
     ProjectUpdateIn,
+    PublicProjectOut,
 )
 from app.shared.deletion import DeletionIn, DeletionResponse
 from app.shared.enums import InvitationStatus, MembershipRole
 
 router = APIRouter(prefix="/projects", tags=["projets"])
 invitations = APIRouter(prefix="/invitations", tags=["invitations"])
+
+# LE SEUL ROUTEUR SANS AUTHENTIFICATION DE CETTE API.
+#
+# Il est declare separement, et pas comme deux routes de plus sous
+# « /projects », pour une raison precise : sous « /projects » toutes les routes
+# portent « Depends(get_current_identity) » et on le voit d'un coup d'oeil. Une
+# route ouverte glissee au milieu aurait l'air d'un oubli, et quelqu'un la
+# « reparerait » -- ou, plus grave, personne ne remarquerait qu'elle est
+# ouverte. Un prefixe « /public » dit ce qu'il fait a quiconque lit la liste
+# des routes.
+#
+# Rien d'autre que ces deux routes ne doit venir ici sans se demander ce qu'un
+# visiteur anonyme en ferait.
+public = APIRouter(prefix="/public/projects", tags=["vitrine publique"])
 
 _USER = (
     ErrorCode.UNAUTHORIZED,
@@ -117,19 +132,23 @@ async def get_project(
 @router.patch(
     "/{project_id}",
     response_model=ProjectOut,
-    operation_id="rename_project",
-    summary="Renommer un projet",
+    operation_id="update_project",
+    summary="Renommer un projet ou changer sa visibilite",
+    description=(
+        "Tout champ omis reste inchange. Reserve au proprietaire : ni un membre, "
+        "meme avec tous les droits, ni un administrateur ne peut publier un projet."
+    ),
     responses=error_responses(*_WRITE),
 )
-async def rename_project(
+async def update_project(
     project_id: str,
     body: ProjectUpdateIn,
     identity: Identity = Depends(get_current_identity),
     iam: IamPort = Depends(get_iam),
     db: Session = Depends(get_db),
 ) -> ProjectOut:
-    """F12 : renomme un projet. Reserve au proprietaire."""
-    return await service.rename_project(db, iam, identity, project_id, body.name)
+    """F12 : renomme un projet et/ou change sa visibilite. Reserve au proprietaire."""
+    return await service.update_project(db, iam, identity, project_id, body)
 
 
 @router.post(
@@ -343,3 +362,46 @@ async def cancel_invitation(
 ) -> InvitationOut:
     """F13 : annule une invitation pas encore acceptee (R9)."""
     return await service.cancel_invitation(db, iam, identity, invitation_id)
+
+
+# ============================================================================
+# Vitrine publique : sans jeton, en lecture seule.
+# ============================================================================
+
+
+@public.get(
+    "",
+    response_model=Page[PublicProjectOut],
+    operation_id="list_public_projects",
+    summary="Lister les projets publies",
+    description=(
+        "Accessible sans authentification. Ne rend que les projets dont le proprietaire "
+        "a leve la visibilite ; aucune information sur les membres ou les ressources."
+    ),
+    responses=error_responses(ErrorCode.VALIDATION_ERROR),
+)
+def list_public_projects(
+    db: Session = Depends(get_db),
+    params: PageParams = Depends(get_page_params),
+) -> Page[PublicProjectOut]:
+    """La vitrine, paginee, du plus recent au plus ancien."""
+    return service.list_public_projects(db, params)
+
+
+@public.get(
+    "/{project_id}",
+    response_model=PublicProjectOut,
+    operation_id="get_public_project",
+    summary="Consulter un projet publie",
+    description=(
+        "Accessible sans authentification. Un projet prive rend 404 et non 403 : "
+        "un 403 confirmerait son existence."
+    ),
+    responses=error_responses(ErrorCode.NOT_FOUND, ErrorCode.VALIDATION_ERROR),
+)
+def get_public_project(
+    project_id: str,
+    db: Session = Depends(get_db),
+) -> PublicProjectOut:
+    """Un projet publie. Introuvable s'il n'est pas publie."""
+    return service.get_public_project(db, project_id)

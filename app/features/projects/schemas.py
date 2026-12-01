@@ -12,6 +12,13 @@ def _not_blank(value: str) -> str:
     return value.strip()
 
 
+def _trim_optional_name(value: str | None) -> str | None:
+    """Un nom absent reste absent ; un nom fourni ne peut pas etre blanc."""
+    if value is None:
+        return None
+    return _not_blank(value)
+
+
 def _normalize_invitee_id(value: str | None) -> str | None:
     if value is None:
         return None
@@ -41,12 +48,47 @@ class ProjectCreateIn(BaseModel):
     _trim = field_validator("name")(_not_blank)
 
 
+def _clean_summary(value: str | None) -> str | None:
+    """Un resume vide ou blanc vaut « pas de resume », pas une chaine vide.
+
+    Sans cela, effacer le texte dans un formulaire enregistrerait « " " » et la
+    vitrine afficherait une ligne vide au lieu de montrer le nom seul.
+    """
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
+
+
 class ProjectUpdateIn(BaseModel):
-    """Corps de renommage d'un projet. Reserve au proprietaire."""
+    """Modification d'un projet. Reserve au proprietaire.
 
-    name: str = Field(min_length=1, max_length=128)
+    TOUT CHAMP OMIS EST INCHANGE, et ce n'est pas la meme chose qu'un champ
+    envoye a « null » : omettre « public_summary » garde le resume en place,
+    l'envoyer a « null » l'effACE. C'est pour cela que les trois champs sont
+    facultatifs et que le service distingue « non fourni » de « vide » --
+    autrement, renommer un projet aurait efface son resume au passage.
 
-    _trim = field_validator("name")(_not_blank)
+    Le nom reste facultatif pour la meme raison : publier un projet ne doit pas
+    obliger a renvoyer son nom.
+    """
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {"name": "Projet Alpha"},
+                {"is_public": True, "public_summary": "Un detecteur d'intrusion sur reseau SDN."},
+                {"is_public": False},
+            ]
+        }
+    )
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    is_public: bool | None = None
+    public_summary: str | None = Field(default=None, max_length=1000)
+
+    _trim = field_validator("name")(_trim_optional_name)
+    _clean = field_validator("public_summary")(_clean_summary)
 
 
 class ProjectOut(BaseModel):
@@ -58,6 +100,33 @@ class ProjectOut(BaseModel):
     name: str
     owner_id: str
     current_user_role: MembershipRole
+    created_at: UtcDateTime
+    # La visibilite est rendue a TOUS les membres, pas au seul proprietaire :
+    # un membre doit savoir que ce qu'il fabrique est visible du public. Seul
+    # le droit de la CHANGER est reserve au proprietaire.
+    is_public: bool
+    public_summary: str | None
+
+
+class PublicProjectOut(BaseModel):
+    """Un projet publie, tel que le site public le montre, SANS authentification.
+
+    CE QU'IL NE PORTE PAS, ET POURQUOI. Pas de « owner_id » : c'est un
+    identifiant IAM, et le publier sur une page ouverte donnerait a n'importe
+    qui de quoi enumerer les comptes. Pas de nom d'auteur non plus -- le
+    traduire demanderait « GET /admin/users », qui exige le role
+    administrateur ; une route publique ne peut pas l'appeler, et inventer un
+    nom d'auteur est exactement ce que cette vitrine faisait avant.
+
+    Pas d'etat (« en ligne », « en maintenance ») : rien ne le mesure. Pas de
+    liste de technologies : le projet n'en declare aucune.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    public_summary: str | None
     created_at: UtcDateTime
 
 

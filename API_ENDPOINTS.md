@@ -341,7 +341,9 @@ Toutes les suppressions de projet, VM et réseau emploient `POST .../deletion` e
 | GET | `/api/v1/projects` | Lister les projets |
 | POST | `/api/v1/projects` | Créer un projet |
 | GET | `/api/v1/projects/{project_id}` | Lire un projet |
-| PATCH | `/api/v1/projects/{project_id}` | Renommer un projet |
+| PATCH | `/api/v1/projects/{project_id}` | Renommer un projet ou changer sa visibilité |
+| GET | `/api/v1/public/projects` | Lister les projets publiés (sans authentification) |
+| GET | `/api/v1/public/projects/{project_id}` | Consulter un projet publié (sans authentification) |
 | POST | `/api/v1/projects/{project_id}/deletion` | Prévisualiser/confirmer suppression projet |
 | GET | `/api/v1/projects/{project_id}/members` | Lister les membres |
 | PUT | `/api/v1/projects/{project_id}/members/{user_id}/rights` | Remplacer les droits d'un membre |
@@ -537,15 +539,22 @@ Les ressources de projet (membres, invitations et VM) sont listées dans leurs p
 
 #### `PATCH /api/v1/projects/{project_id}`
 
-- Accès : propriétaire.
-- Corps `ProjectUpdateIn` :
+- Accès : **propriétaire uniquement**. Un membre, même porteur de tous les droits IAM, reçoit `403` ; un administrateur aussi. Publier un projet expose son nom à des visiteurs non authentifiés : c'est une décision du propriétaire, comme le renommage et la suppression (R7).
+- Corps `ProjectUpdateIn`, **tous les champs facultatifs** :
 
   ```json
   { "name": "Projet alpha v2" }
   ```
 
+  ```json
+  { "is_public": true, "public_summary": "Un détecteur d'intrusion sur réseau SDN." }
+  ```
+
+- **Un champ omis est inchangé ; un champ envoyé à `null` est effacé.** Les deux ne sont pas équivalents : `{"name": "..."}` ne touche pas au résumé, alors que `{"public_summary": null}` le supprime. Un client qui reconstruit le corps complet à chaque appel effacerait donc ce qu'il n'a pas relu.
+- Un corps vide, ou identique à l'état courant, rend `200` sans rien écrire et sans entrée au journal d'audit. L'appel est idempotent.
+- `public_summary` est tronqué à 1000 caractères (`422` au-delà) et une chaîne blanche vaut `null`.
 - Le nom est unique parmi les projets du propriétaire.
-- Réponse `200 OK` : `ProjectOut` mis à jour.
+- Réponse `200 OK` : `ProjectOut` mis à jour, qui porte désormais `is_public` et `public_summary`. Ces deux champs sont rendus à **tous les membres** : un membre doit savoir que ce qu'il fabrique est visible du public. Seul le droit de les changer est réservé.
 - Erreurs : `401`, `403`, `404`, `409` nom déjà utilisé par un autre projet du propriétaire, `422`.
 
 #### `POST /api/v1/projects/{project_id}/deletion`
@@ -567,6 +576,29 @@ Les ressources de projet (membres, invitations et VM) sont listées dans leurs p
 
 - Effets : suppression en cascade des ressources originaires du projet avec leurs effets propres, réseaux, invitations, appartenances, demandes en attente et partages concernés. Les ressources d'autres projets partagées vers celui-ci restent intactes ; seuls les partages vers le projet supprimé sont révoqués.
 - Erreurs : `400` texte manquant/incorrect, `401`, `403`, `404`, `503` si une dépendance nécessaire échoue. Aucun élément local n'est marqué supprimé en cas d'échec externe.
+
+### Vitrine publique
+
+Les deux seules routes de cette API **sans authentification**. Elles sont sous
+un préfixe `/public` et non parmi les routes de projet, pour qu'une route
+ouverte ne ressemble jamais à un oubli de dépendance.
+
+#### `GET /api/v1/public/projects`
+
+- Accès : **aucune authentification**.
+- Paramètres de pagination habituels (`page`, `page_size`).
+- Réponse `200 OK` : `Page[PublicProjectOut]`, du plus récent au plus ancien.
+- Ne rend que les projets dont le propriétaire a levé `is_public`.
+- `PublicProjectOut` porte `id`, `name`, `public_summary`, `created_at` — et **rien d'autre**. Pas de `owner_id` : c'est un identifiant IAM, et le publier donnerait de quoi énumérer les comptes. Pas de nom d'auteur : le traduire exigerait `GET /api/v1/admin/users`, réservé aux administrateurs. Pas d'état ni de technologies : rien ne les mesure et rien ne les déclare.
+- Aucune jointure sur les membres, les VM ou les réseaux : un visiteur ne peut pas déduire combien de machines tourne un projet ni qui y travaille.
+- Erreurs : `422`.
+
+#### `GET /api/v1/public/projects/{project_id}`
+
+- Accès : **aucune authentification**.
+- Réponse `200 OK` : `PublicProjectOut`.
+- **Un projet privé rend `404`, pas `403`.** Un `403` confirmerait son existence : en essayant des identifiants, on apprendrait lesquels sont réels. « Introuvable » ne distingue pas « n'existe pas » de « n'est pas publié ».
+- Erreurs : `404`, `422`.
 
 ### Membres
 

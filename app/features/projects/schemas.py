@@ -62,9 +62,25 @@ class ProjectOut(BaseModel):
 
 
 class ProjectMemberOut(BaseModel):
-    """Membre d'un projet : profil, droits effectifs et date d'entree."""
+    """Membre d'un projet : identite, profil, droits effectifs et date d'entree.
+
+    POURQUOI L IDENTITE EST ICI. Ce schema ne portait que « user_id ». Or la
+    seule route qui traduit un identifiant en personne, « GET /admin/users »,
+    exige le role administrateur : un proprietaire de projet ne pouvait donc
+    nommer aucun de ses propres membres, et une interface n avait le choix
+    qu entre afficher « usr-7f3a… » ou inventer un nom.
+
+    Les trois champs sont FACULTATIFS, et ce n est pas une precaution de
+    style : une adhesion survit a la disparition du compte IAM qu elle
+    designe. Les rendre obligatoires ferait echouer toute la liste a cause
+    d un seul compte efface -- un membre fantome doit rester visible pour
+    pouvoir etre retire.
+    """
 
     user_id: str
+    email: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
     role: MembershipRole
     profile_id: str | None
     rights: list[str]

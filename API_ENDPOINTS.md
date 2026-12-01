@@ -118,7 +118,7 @@ La chaîne `SUPPRIMER <nom>` est lisible et non ambiguë. Le frontend doit affic
 
 ## 2. Modèles JSON communs
 
-Les noms ci-dessous définissent les contrats de réponse et les corps utilisés dans les routes. Les champs sont obligatoires sauf mention `nullable` ou `optionnel`. Les identifiants sont des chaînes opaques, sauf `profile_id` et `request_id`, entiers.
+Les noms ci-dessous définissent les contrats de réponse et les corps utilisés dans les routes. Les champs sont obligatoires sauf mention `nullable` ou `optionnel`. Les identifiants sont des **chaînes opaques**, `profile_id` et `request_id` compris. Une version antérieure de ce document les annonçait entiers ; les schémas déclarent `profile_id: str | None` et les valeurs servies ressemblent à `prof-lecteur`.
 
 ### 2.1 Identité et jeton
 
@@ -167,12 +167,22 @@ Les noms ci-dessous définissent les contrats de réponse et les corps utilisés
 ```json
 {
   "user_id": "usr-456",
+  "email": "awa@iaas.cm",
+  "first_name": "Awa",
+  "last_name": "Njoya",
   "role": "guest",
-  "profile_id": 2,
+  "profile_id": "prof-lecteur",
   "rights": ["vm.view"],
   "joined_at": "2026-10-16T10:00:00Z"
 }
 ```
+
+`email`, `first_name` et `last_name` sont `nullable`. Ils valent `null` quand
+l'adhésion désigne un compte que l'IAM ne connaît plus : une appartenance
+survit à la suppression du compte, et le membre doit rester visible pour
+pouvoir être retiré. Ils évitent au client d'appeler `GET /api/v1/admin/users`,
+qui est réservé aux administrateurs — sans eux, un propriétaire de projet ne
+pouvait nommer aucun de ses propres membres.
 
 `InvitationOut` :
 
@@ -183,8 +193,9 @@ Les noms ci-dessous définissent les contrats de réponse et les corps utilisés
   "project_name": "Projet alpha",
   "inviter_id": "usr-123",
   "invitee_id": "usr-456",
+  "invitee_email": "awa@iaas.cm",
   "status": "sent",
-  "profile_id": 2,
+  "profile_id": "prof-lecteur",
   "additional_rights": ["vm.request_create"],
   "created_at": "2026-10-16T10:00:00Z",
   "updated_at": "2026-10-16T10:00:00Z"
@@ -195,7 +206,7 @@ Les noms ci-dessous définissent les contrats de réponse et les corps utilisés
 `invitee_id` désigne l'identité connue de l'IAM.
 
 `RightOut` contient `code` et `description`.
-`ProfileOut` contient `id` (entier), `name`, `description` et `rights` (liste de codes).
+`ProfileOut` contient `id` (chaîne, ex. `prof-lecteur`), `name`, `description` et `rights` (liste de codes).
 
 ### 2.3 Ressources matérielles, adresse IP comprise
 
@@ -573,10 +584,11 @@ Les ressources de projet (membres, invitations et VM) sont listées dans leurs p
 - Corps `MemberRightsUpdateIn` :
 
   ```json
-  { "profile_id": 2, "additional_rights": ["vm.request_create"] }
+  { "profile_id": "prof-lecteur", "additional_rights": ["vm.request_create"] }
   ```
 
-- `profile_id` entier positif ou `null`; `additional_rights` est une liste de codes de droits. Les droits effectifs sont l'union profil + droits additionnels. Le propriétaire n'est pas modifiable comme un invité.
+- `profile_id` chaîne ou `null`; `additional_rights` est une liste de codes de droits. Les droits effectifs sont l'union profil + droits additionnels. Le propriétaire n'est pas modifiable comme un invité.
+- **Les deux champs sont facultatifs, et un champ omis est inchangé.** Le verbe est `PUT`, mais le corps se comporte comme une fusion : le service lit `model_fields_set` et ne touche qu'aux champs présents. Envoyer `{}` ne retire donc rien, tandis qu'envoyer `"additional_rights": []` retire tous les droits additionnels, et `"profile_id": null` détache le profil. La différence entre « je ne touche pas » et « je vide » tient à la présence de la clé, pas à sa valeur.
 - Réponse `200 OK` : `ProjectMemberOut` mis à jour.
 - Erreurs : `401`, `403`, `404`, `422`.
 
@@ -598,12 +610,23 @@ Les ressources de projet (membres, invitations et VM) sont listées dans leurs p
   ```json
   {
     "invitee_id": "usr-456",
-    "profile_id": 2,
+    "profile_id": "prof-lecteur",
     "additional_rights": ["vm.request_create"]
   }
   ```
 
-- Un utilisateur invité ne peut octroyer que les droits qu'il détient lui-même. `invitee_id` doit être une identité valide auprès de l'IAM. Invitation envoyée en état `sent`; l'invité doit l'accepter avant de devenir membre.
+  ou, en désignant la personne par son adresse :
+
+  ```json
+  {
+    "email": "awa@iaas.cm",
+    "profile_id": "prof-lecteur",
+    "additional_rights": ["vm.request_create"]
+  }
+  ```
+
+- **Exactement un des deux champs `invitee_id` ou `email`**, jamais les deux et jamais aucun : le schéma refuse les deux cas par la même erreur. `email` existe parce qu'aucune route ne permet à un non-administrateur de chercher un identifiant — exiger `usr-bob` rendrait tout formulaire d'invitation inutilisable.
+- `invitee_id` doit être une identité valide auprès de l'IAM. Un utilisateur invité ne peut octroyer que les droits qu'il détient lui-même. Invitation envoyée en état `sent`; l'invité doit l'accepter avant de devenir membre.
 - Réponse `201 Created` : `InvitationOut`.
 - Erreurs : `401`, `403`, `404` projet/profil/identité, `409` déjà membre ou invitation `sent` déjà existante, `422`.
 

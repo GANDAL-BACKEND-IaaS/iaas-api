@@ -6,6 +6,7 @@ les droits effectifs d'un invite sont l'union de son profil et de ses droits add
 """
 
 import logging
+from collections.abc import Collection
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -321,6 +322,49 @@ async def delete_project(
     )
 
 
+async def _identities(iam: IamPort, user_ids: Collection[str]) -> dict[str, Identity]:
+    """Identites des utilisateurs nommes, celles qui existent encore.
+
+    UN COMPTE DISPARU NE FAIT PAS TOMBER LA LISTE. Une adhesion survit a la
+    suppression du compte IAM qu elle designe : « get_user » leve alors
+    « UserNotFound ». On l absorbe par utilisateur, et le membre reste
+    visible sans nom -- sinon un seul compte efface rendrait la page entiere
+    inconsultable, donc le membre fantome impossible a retirer.
+
+    C est UN APPEL PAR MEMBRE, et il faut le savoir : une page de cent
+    membres fait cent appels a l IAM. Le port n expose aucune lecture par
+    lot, et en inventer une ici demanderait de toucher ses six
+    implementations. La pagination borne deja la page a cent, donc le cout
+    est plafonne ; si cela devient trop cher, c est « IamPort » qui doit
+    gagner un « get_users », pas cette fonction un cache.
+    """
+    identities: dict[str, Identity] = {}
+    for user_id in dict.fromkeys(user_ids):
+        try:
+            identities[user_id] = await iam.get_user(user_id)
+        except UserNotFound:
+            logger.warning(
+                "membre « %s » sans compte IAM : affiche sans nom", user_id
+            )
+    return identities
+
+
+def _member_out(
+    row: Membership, known: list[str], identities: dict[str, Identity]
+) -> ProjectMemberOut:
+    who = identities.get(row.user_id)
+    return ProjectMemberOut(
+        user_id=row.user_id,
+        email=who.email if who else None,
+        first_name=who.first_name if who else None,
+        last_name=who.last_name if who else None,
+        role=MembershipRole(row.role),
+        profile_id=row.profile_id,
+        rights=sorted(membership_rights(row, known)),
+        joined_at=row.created_at,
+    )
+
+
 async def list_members(
     db: Session,
     iam: IamPort,
@@ -339,16 +383,8 @@ async def list_members(
         statement = statement.where(Membership.role == role.value)
     statement = statement.order_by(Membership.role.desc(), Membership.user_id)
     rows, total = paginate(db, statement, params)
-    items = [
-        ProjectMemberOut(
-            user_id=row.user_id,
-            role=MembershipRole(row.role),
-            profile_id=row.profile_id,
-            rights=sorted(membership_rights(row, known)),
-            joined_at=row.created_at,
-        )
-        for row in rows
-    ]
+    identities = await _identities(iam, [row.user_id for row in rows])
+    items = [_member_out(row, known, identities) for row in rows]
     return Page.build(items, total, params)
 
 
@@ -406,13 +442,7 @@ async def update_member_rights(
     db.commit()
     db.refresh(member)
     known = list(db.scalars(select(RightModel.code).order_by(RightModel.code)))
-    return ProjectMemberOut(
-        user_id=member.user_id,
-        role=MembershipRole(member.role),
-        profile_id=member.profile_id,
-        rights=sorted(membership_rights(member, known)),
-        joined_at=member.created_at,
-    )
+    return _member_out(member, known, await _identities(iam, [member.user_id]))
 
 
 async def cleanup_member_contributions(

@@ -91,6 +91,23 @@ class Settings(BaseSettings):
     # avec une cle permanente et IAM n est jamais consulte pour y entrer.
     hypervisor_autorite_ssh: str = "/etc/gandal-ssh-ca/autorite.pub"
     hypervisor_acces: str = "cle+certificat"   # cle+certificat | certificat
+    # ─── LE RESEAU ──────────────────────────────────────────────────────────
+    # « fake » : la memoire locale. « agent » : l agent du groupe Reseau
+    # (depot agent_reseau, routes /v1/environments et /v1/vm-networks).
+    # Le jeton est delivre par l administrateur de l agent, sur l agent : un
+    # fichier d une ligne, mode 600, jamais une variable d environnement.
+    # Operations a lui accorder : network.environments, network.vm-networks,
+    # network.xcpng.networks, network.xcpng.vifs, network.xcpng.inventory.
+    network_backend: str = "fake"              # fake | agent
+    network_agent_url: str = ""                # ex. https://svc-net:8444
+    network_agent_jeton_file: str = "/etc/gandal/jeton-agent-reseau"
+    network_agent_ca_file: str = ""            # vide : magasin du systeme
+    network_agent_cible: str = ""              # target_id configure sur l agent
+    # Zone PowerDNS geree par l agent, avec le point final. Les noms poses
+    # sont <reseau>.<projet>.<zone> et <vm>-<uuid court>.<projet>.<zone>.
+    network_agent_zone: str = ""
+    # Un create_network traverse NetBox, XAPI, pfSense, Kea et PowerDNS.
+    network_agent_timeout_seconds: float = 180.0
     # Fichier à deux lignes (identifiant, secret), mode 600 — VERIFIE par la
     # bibliothèque : une clé lisible par les autres comptes n'est plus un secret.
     decision_key_file: str = "/etc/gandal/cle-iam"

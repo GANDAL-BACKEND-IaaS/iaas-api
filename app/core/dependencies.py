@@ -8,17 +8,23 @@ import shlex
 from collections.abc import Callable
 from datetime import timedelta
 from functools import lru_cache
+from pathlib import Path
+
+import httpx
 
 from app.application.ports.decision import DecisionPort
 from app.application.ports.hypervisor import HypervisorPort
 from app.application.ports.iam import GlobalRole, IamPort, Identity
 from app.application.ports.network import NetworkPort
 from app.application.ports.notifications import NotificationsPort
+from app.core.database import SessionLocal
 from app.core.settings import get_settings
 from app.core.tokens import decode_token
 from app.infrastructure.hypervisor.fake_hypervisor import FakeHypervisor
 from app.infrastructure.hypervisor.xcpng_hypervisor import XcpNgHypervisor
 from app.infrastructure.iam.fake_iam import FakeIamClient, stable_user_id
+from app.infrastructure.network.agent_network import AgentNetwork
+from app.infrastructure.network.annuaire_db import AnnuaireDb
 from app.infrastructure.network.fake_network import FakeNetwork
 from app.infrastructure.notifications.fake_notifications import FakeNotifications
 from app.shared.seed.loader import load_rights_catalog
@@ -98,9 +104,38 @@ def get_hypervisor() -> HypervisorPort:
     return FakeHypervisor()
 
 
+def _jeton_agent_reseau(chemin: str) -> str:
+    """Le jeton porteur de l'agent Reseau : une ligne, fichier lisible du seul service."""
+    fichier = Path(chemin)
+    if fichier.stat().st_mode & 0o077:
+        raise RuntimeError(f"{chemin} est lisible par d'autres comptes : chmod 600")
+    jeton = fichier.read_text().strip()
+    if not jeton or "\n" in jeton:
+        raise RuntimeError(f"{chemin} doit contenir le jeton seul, sur une ligne")
+    return jeton
+
+
 @lru_cache
 def get_network() -> NetworkPort:
-    """Mock reseau, remplace par le client du groupe Reseau au moment de l'integration."""
+    """La memoire locale, ou l'agent du groupe Reseau selon « NETWORK_BACKEND »."""
+    settings = get_settings()
+    if settings.network_backend == "agent":
+        if not settings.network_agent_url:
+            raise RuntimeError("NETWORK_BACKEND=agent sans NETWORK_AGENT_URL")
+        client = httpx.AsyncClient(
+            base_url=settings.network_agent_url,
+            headers={"Authorization": f"Bearer {_jeton_agent_reseau(settings.network_agent_jeton_file)}"},
+            verify=settings.network_agent_ca_file or True,
+            timeout=settings.network_agent_timeout_seconds,
+        )
+        return AgentNetwork(
+            client,
+            AnnuaireDb(SessionLocal),
+            cible=settings.network_agent_cible,
+            zone=settings.network_agent_zone,
+        )
+    if settings.network_backend != "fake":
+        raise RuntimeError(f"NETWORK_BACKEND inconnu : {settings.network_backend!r}")
     return FakeNetwork()
 
 

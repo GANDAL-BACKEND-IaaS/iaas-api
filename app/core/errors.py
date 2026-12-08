@@ -18,6 +18,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.application.ports.network import NetworkError, NetworkUnavailable
+
 
 class ErrorCode(StrEnum):
     """Codes d'erreur stables, independants du texte du message."""
@@ -30,6 +32,7 @@ class ErrorCode(StrEnum):
     BAD_REQUEST = "bad_request"
     INVALID_STATE = "invalid_state"
     UPSTREAM_UNAVAILABLE = "upstream_unavailable"
+    UPSTREAM_ERROR = "upstream_error"
     INTERNAL_ERROR = "internal_error"
 
 
@@ -43,6 +46,7 @@ STATUS_FOR: dict[ErrorCode, int] = {
     ErrorCode.BAD_REQUEST: 400,
     ErrorCode.INVALID_STATE: 409,
     ErrorCode.UPSTREAM_UNAVAILABLE: 503,
+    ErrorCode.UPSTREAM_ERROR: 502,
     ErrorCode.INTERNAL_ERROR: 500,
 }
 
@@ -55,6 +59,7 @@ _CODE_FOR_STATUS: dict[int, ErrorCode] = {
     409: ErrorCode.CONFLICT,
     422: ErrorCode.VALIDATION_ERROR,
     500: ErrorCode.INTERNAL_ERROR,
+    502: ErrorCode.UPSTREAM_ERROR,
     503: ErrorCode.UPSTREAM_UNAVAILABLE,
 }
 
@@ -69,6 +74,7 @@ _MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.BAD_REQUEST: "Requete invalide.",
     ErrorCode.INVALID_STATE: "Operation incompatible avec l'etat actuel.",
     ErrorCode.UPSTREAM_UNAVAILABLE: "Un groupe externe est indisponible. Rien n'a ete applique.",
+    ErrorCode.UPSTREAM_ERROR: "Un groupe externe a refuse l'action.",
     ErrorCode.INTERNAL_ERROR: "Erreur interne.",
 }
 
@@ -176,6 +182,30 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content=error_payload(exc.code, exc.message, exc.details),
+        )
+
+    # Filet commun a tous les appels du port Reseau. Sans lui, une erreur du
+    # groupe Reseau que le service n'attrape pas devenait un 500 opaque : le
+    # simulateur n'en levait jamais, l'agent reel si (refus, conflit, contrat).
+    # La transaction de la requete n'est pas validee : get_db la referme.
+    # Le detail (avec le numero d'execution de l'agent) va au journal, pas au client.
+    @app.exception_handler(NetworkUnavailable)
+    async def _network_unavailable(_: Request, exc: NetworkUnavailable) -> JSONResponse:
+        logger.warning("groupe Reseau indisponible : %s", exc)
+        return JSONResponse(
+            status_code=STATUS_FOR[ErrorCode.UPSTREAM_UNAVAILABLE],
+            content=error_payload(
+                ErrorCode.UPSTREAM_UNAVAILABLE,
+                "Le groupe Reseau est indisponible. Verifier l'etat du reseau avant de reessayer.",
+            ),
+        )
+
+    @app.exception_handler(NetworkError)
+    async def _network_error(_: Request, exc: NetworkError) -> JSONResponse:
+        logger.error("groupe Reseau en erreur : %s", exc)
+        return JSONResponse(
+            status_code=STATUS_FOR[ErrorCode.UPSTREAM_ERROR],
+            content=error_payload(ErrorCode.UPSTREAM_ERROR, "Le groupe Reseau a refuse l'action."),
         )
 
     @app.exception_handler(StarletteHTTPException)

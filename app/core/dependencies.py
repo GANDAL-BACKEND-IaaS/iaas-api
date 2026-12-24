@@ -23,6 +23,7 @@ from app.core.tokens import decode_token
 from app.infrastructure.hypervisor.fake_hypervisor import FakeHypervisor
 from app.infrastructure.hypervisor.xcpng_hypervisor import XcpNgHypervisor
 from app.infrastructure.iam.fake_iam import FakeIamClient, stable_user_id
+from app.infrastructure.iam.keycloak_iam import KeycloakConfig, KeycloakIamClient
 from app.infrastructure.network.agent_network import AgentNetwork
 from app.infrastructure.network.annuaire_db import AnnuaireDb
 from app.infrastructure.network.fake_network import FakeNetwork
@@ -33,14 +34,46 @@ from app.shared.seed.loader import load_rights_catalog
 @lru_cache
 def get_token_decoder() -> Callable[[str], Identity]:
     """Valide localement les jetons emis par l'IAM, sans le rappeler."""
-    secret = get_settings().iam_jwt_secret
+    settings = get_settings()
+    if settings.iam_backend == "keycloak":
+        iam = get_iam()
+        return iam.decode  # type: ignore[attr-defined]
+    secret = settings.iam_jwt_secret
     return lambda token: decode_token(token, secret)
+
+
+def _secret_keycloak(chemin: str) -> str:
+    """Le secret du client Keycloak : une ligne, fichier lisible du seul service."""
+    fichier = Path(chemin)
+    if fichier.stat().st_mode & 0o077:
+        raise RuntimeError(f"{chemin} est lisible par d'autres comptes : chmod 600")
+    secret = fichier.read_text().strip()
+    if not secret or "\n" in secret:
+        raise RuntimeError(f"{chemin} doit contenir le secret seul, sur une ligne")
+    return secret
 
 
 @lru_cache
 def get_iam() -> IamPort:
-    """Point unique de branchement IAM : mock aujourd'hui, client reel plus tard."""
+    """Point unique de branchement IAM : simulateur, ou Keycloak selon « IAM_BACKEND »."""
     settings = get_settings()
+    if settings.iam_backend == "keycloak":
+        return KeycloakIamClient(
+            KeycloakConfig(
+                url=settings.keycloak_url,
+                realm=settings.keycloak_realm,
+                client_id=settings.keycloak_client_id,
+                client_secret=_secret_keycloak(settings.keycloak_client_secret_file),
+                accepted_clients=frozenset(
+                    c.strip() for c in settings.keycloak_accepted_clients.split(",") if c.strip()
+                ),
+                admin_role=settings.keycloak_admin_role,
+                verify=settings.keycloak_ca_file or True,
+            ),
+            known_rights=load_rights_catalog().right_codes,
+        )
+    if settings.iam_backend != "fake":
+        raise RuntimeError(f"IAM_BACKEND inconnu : {settings.iam_backend!r} (fake ou keycloak)")
     client = FakeIamClient(
         secret=settings.iam_jwt_secret,
         token_ttl=timedelta(seconds=settings.iam_token_ttl_seconds),

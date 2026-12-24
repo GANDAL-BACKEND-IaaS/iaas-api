@@ -15,6 +15,23 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./dev.db"   # en prod : postgresql+psycopg://user:pwd@host/db
     iam_seed_demo_users: bool = True   # comptes de démo dans le mock IAM (dev uniquement)
 
+    # ─── fournisseur d'identite ──────────────────────────────────────────────
+    #   fake      comptes en memoire, jetons signes localement (HS256). Dev.
+    #   keycloak  jetons RS256 du realm, verifies avec ses cles publiques.
+    iam_backend: str = "fake"
+    keycloak_url: str = "https://192.168.123.50:8443"
+    keycloak_realm: str = "gandal"
+    keycloak_client_id: str = "iaas-api"
+    # Le secret du client confidentiel, dans un fichier lisible du seul
+    # service (600) : jamais dans l'environnement, que « ps e » et les
+    # journaux de systemd peuvent montrer.
+    keycloak_client_secret_file: str = "/etc/gandal/iaas-api-keycloak.secret"
+    # Clients dont un jeton est admis (« azp ») : l'API elle-meme (connexion du
+    # portail), et les clients publics du realm.
+    keycloak_accepted_clients: str = "iaas-api,gandal-frontend,gandal-admin,gandal-cli"
+    keycloak_admin_role: str = "admin"
+    keycloak_ca_file: str = ""   # autorite GANDAL ; vide = magasin du systeme
+
     # ─── service de DECISION et de QUOTA (distinct de l'IAM d'identité) ──────
     #
     # `IamPort` dit QUI tu es et quels DROITS tu portes. Il ne dit pas s'il reste

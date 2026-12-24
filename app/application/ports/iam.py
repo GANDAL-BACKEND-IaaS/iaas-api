@@ -59,6 +59,19 @@ class OwnerRightsImmutable(IamError): ...
 class UnknownRight(IamError): ...
 
 
+class IamUnsupported(IamError):
+    """L'operation est tenue par le fournisseur d'identite, pas par cette API.
+
+    Avec Keycloak, l'inscription, le mot de passe et la suppression de compte
+    se font dans Keycloak : les rejouer ici creerait une seconde source de
+    verite que rien ne synchroniserait.
+    """
+
+
+class IamUnavailable(IamError):
+    """Le fournisseur d'identite ne repond pas, ou repond de travers."""
+
+
 class IamPort(ABC):
     @abstractmethod
     async def register_user(

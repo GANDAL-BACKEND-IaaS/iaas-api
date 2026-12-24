@@ -18,6 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.application.ports.iam import IamUnavailable, IamUnsupported
 from app.application.ports.network import NetworkError, NetworkUnavailable
 
 
@@ -33,6 +34,7 @@ class ErrorCode(StrEnum):
     INVALID_STATE = "invalid_state"
     UPSTREAM_UNAVAILABLE = "upstream_unavailable"
     UPSTREAM_ERROR = "upstream_error"
+    NOT_IMPLEMENTED = "not_implemented"
     INTERNAL_ERROR = "internal_error"
 
 
@@ -47,6 +49,7 @@ STATUS_FOR: dict[ErrorCode, int] = {
     ErrorCode.INVALID_STATE: 409,
     ErrorCode.UPSTREAM_UNAVAILABLE: 503,
     ErrorCode.UPSTREAM_ERROR: 502,
+    ErrorCode.NOT_IMPLEMENTED: 501,
     ErrorCode.INTERNAL_ERROR: 500,
 }
 
@@ -59,6 +62,7 @@ _CODE_FOR_STATUS: dict[int, ErrorCode] = {
     409: ErrorCode.CONFLICT,
     422: ErrorCode.VALIDATION_ERROR,
     500: ErrorCode.INTERNAL_ERROR,
+    501: ErrorCode.NOT_IMPLEMENTED,
     502: ErrorCode.UPSTREAM_ERROR,
     503: ErrorCode.UPSTREAM_UNAVAILABLE,
 }
@@ -206,6 +210,27 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=STATUS_FOR[ErrorCode.UPSTREAM_ERROR],
             content=error_payload(ErrorCode.UPSTREAM_ERROR, "Le groupe Reseau a refuse l'action."),
+        )
+
+    # Le fournisseur d'identite tient ces operations, ou ne repond pas. Sans ces
+    # deux filets, « inscription » ou « mot de passe » avec Keycloak devenaient
+    # un 500 opaque, et le portail ne saurait pas dire ou aller.
+    @app.exception_handler(IamUnsupported)
+    async def _iam_unsupported(_: Request, exc: IamUnsupported) -> JSONResponse:
+        return JSONResponse(
+            status_code=STATUS_FOR[ErrorCode.NOT_IMPLEMENTED],
+            content=error_payload(ErrorCode.NOT_IMPLEMENTED, str(exc)),
+        )
+
+    @app.exception_handler(IamUnavailable)
+    async def _iam_unavailable(_: Request, exc: IamUnavailable) -> JSONResponse:
+        logger.warning("fournisseur d'identite indisponible : %s", exc)
+        return JSONResponse(
+            status_code=STATUS_FOR[ErrorCode.UPSTREAM_UNAVAILABLE],
+            content=error_payload(
+                ErrorCode.UPSTREAM_UNAVAILABLE,
+                "Le service d'identite est indisponible. Reessayer dans un instant.",
+            ),
         )
 
     @app.exception_handler(StarletteHTTPException)

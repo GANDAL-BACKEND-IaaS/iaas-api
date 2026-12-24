@@ -1,7 +1,7 @@
 fastapi
 uvicorn[standard]
 pydantic-settings
-pyjwt
+pyjwt[crypto]
 httpx
 sqlalchemy>=2.0
 alembic

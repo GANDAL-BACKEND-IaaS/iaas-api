@@ -101,7 +101,11 @@ class FauxKeycloak:
                 email = req.url.params.get("email")
                 return httpx.Response(200, json=[g for g in gens if not email or g["email"] == email])
             if reste == "roles/admin/users":
-                return httpx.Response(200, json=[{"id": ROOT}])
+                return httpx.Response(403)   # exigerait view-realm : jamais demande
+            if reste.endswith("/role-mappings/realm/composite"):
+                uid = reste.split("/")[1]
+                roles = [{"name": "user"}] + ([{"name": "admin"}] if uid == ROOT else [])
+                return httpx.Response(200, json=roles)
             if reste.startswith("users/"):
                 g = [g for g in gens if g["id"] == reste.split("/")[1]]
                 return httpx.Response(200, json=g[0]) if g else httpx.Response(404)

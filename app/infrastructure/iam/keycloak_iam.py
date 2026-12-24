@@ -168,11 +168,7 @@ class KeycloakIamClient(FakeIamClient):
     async def list_users(self, offset: int, limit: int) -> tuple[tuple[Identity, ...], int]:
         total = int(self._json(self._admin_get("users/count")))
         reps = self._json(self._admin_get("users", params={"first": offset, "max": limit}))
-        admins = self._admin_ids()
-        users = tuple(
-            self._remember(self._identity_from_rep(rep, admin=rep.get("id") in admins))
-            for rep in reps
-        )
+        users = tuple(self._remember(self._identity_from_rep(rep)) for rep in reps)
         return users, total
 
     # ─── ce que Keycloak tient seul ─────────────────────────────────────────
@@ -232,9 +228,8 @@ class KeycloakIamClient(FakeIamClient):
             role=GlobalRole.ADMIN if self._cfg.admin_role in roles else GlobalRole.USER,
         )
 
-    def _identity_from_rep(self, rep: dict[str, Any], admin: bool | None = None) -> Identity:
-        if admin is None:
-            admin = rep.get("id") in self._admin_ids()
+    def _identity_from_rep(self, rep: dict[str, Any]) -> Identity:
+        admin = self._is_admin(rep["id"])
         return Identity(
             user_id=rep["id"],
             email=(rep.get("email") or rep.get("username") or "").lower(),
@@ -243,11 +238,14 @@ class KeycloakIamClient(FakeIamClient):
             role=GlobalRole.ADMIN if admin else GlobalRole.USER,
         )
 
-    def _admin_ids(self) -> set[str]:
-        r = self._admin_get(f"roles/{self._cfg.admin_role}/users", params={"max": 1000})
+    def _is_admin(self, user_id: str) -> bool:
+        # Compte par compte, roles composites compris. « roles/admin/users »
+        # serait un seul appel, mais il exige « view-realm » : lire toute la
+        # configuration du realm pour savoir qui est admin, c'est trop donner.
+        r = self._admin_get(f"users/{user_id}/role-mappings/realm/composite")
         if r.status_code == 404:
-            return set()
-        return {u["id"] for u in self._json(r)}
+            return False
+        return any(role.get("name") == self._cfg.admin_role for role in self._json(r))
 
     def _key(self, kid: str | None):
         with self._jwks_lock:

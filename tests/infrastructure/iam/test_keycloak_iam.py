@@ -180,6 +180,19 @@ def test_mauvais_mot_de_passe(kiam):
         run(kiam.login("alice@x.cm", "faux"))
 
 
+def test_client_sans_octroi_password_n_est_pas_un_mauvais_mot_de_passe(kiam, kc):
+    kc.comptes.clear()
+    orig = kc.__call__
+
+    def refus(req):
+        if req.url.path.endswith("/token") and b"grant_type=password" in req.content:
+            return httpx.Response(400, json={"error": "unauthorized_client"})
+        return orig(req)
+    kiam._http_factory = lambda: httpx.Client(transport=httpx.MockTransport(refus))
+    with pytest.raises(IamUnsupported, match="page Keycloak"):
+        run(kiam.login("alice@x.cm", "secret"))
+
+
 def test_keycloak_injoignable_n_est_pas_un_mauvais_mot_de_passe():
     def panne(_):
         raise httpx.ConnectError("refuse")

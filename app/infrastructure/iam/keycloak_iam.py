@@ -97,7 +97,17 @@ class KeycloakIamClient(FakeIamClient):
         }
         r = self._post(self._token_url(), data)
         if r.status_code in (400, 401):
-            raise InvalidCredentials()
+            # « invalid_grant » : identifiants faux. Tout le reste (client sans
+            # octroi « password », secret refuse) est une CONFIGURATION : le
+            # dire comme un mauvais mot de passe enverrait l'usager reessayer
+            # un mot de passe juste.
+            erreur = (self._json(r) or {}).get("error") if r.content else None
+            if erreur == "invalid_grant":
+                raise InvalidCredentials()
+            raise IamUnsupported(
+                "La connexion par mot de passe n'est pas ouverte pour ce client : "
+                "se connecter par la page Keycloak (redirection du portail)"
+            )
         corps = self._json(r)
         jeton = corps.get("access_token")
         if not jeton:

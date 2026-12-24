@@ -274,15 +274,15 @@ async def test_pas_de_console_publiee_leve():
 # ─── destruction ─────────────────────────────────────────────────────────────
 
 async def test_detruire_ARRETE_d_abord():
-    """« vm-destroy » sur une VM qui tourne est refuse par XAPI, et un
+    """« vm-uninstall » sur une VM qui tourne est refuse par XAPI, et un
     « --force » detruirait une VM que quelqu un utilise peut-etre."""
     faux = FauxCoordinateur({"param-name=power-state": (0, "running", "")})
     await hyp(faux).delete_vm(VmRef(UUID))
     cmds = faux.commandes()
     assert any("vm-shutdown" in c for c in cmds), cmds
-    assert any("vm-destroy" in c for c in cmds), cmds
+    assert any("vm-uninstall" in c for c in cmds), cmds
     assert cmds.index([c for c in cmds if "vm-shutdown" in c][0]) < \
-           cmds.index([c for c in cmds if "vm-destroy" in c][0])
+           cmds.index([c for c in cmds if "vm-uninstall" in c][0])
 
 
 async def test_detruire_une_VM_DEJA_absente_est_REJOUABLE():
@@ -293,3 +293,32 @@ async def test_detruire_une_VM_DEJA_absente_est_REJOUABLE():
 
     # Ne leve pas : le contrat dit rejouable.
     await XcpNgHypervisor(executeur).delete_vm(VmRef(UUID))
+
+
+def test_executeur_lance_gandal_ctl_en_local_et_xe_par_ssh(monkeypatch):
+    """gandal-ctl tourne a cote du backend ; xe part vers le coordinateur, cles d hote epinglees."""
+    import subprocess
+    from types import SimpleNamespace
+
+    from app.core.dependencies import _executeur_hyperviseur
+
+    vus = []
+
+    def faux_run(cmd, **kw):
+        vus.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", faux_run)
+    reglages = SimpleNamespace(
+        hypervisor_known_hosts="/etc/gandal/hyperviseurs.known_hosts",
+        decision_timeout_seconds=5, hypervisor_cle_ssh="/etc/gandal/cle-coordinateur",
+        hypervisor_utilisateur="root", hypervisor_coordinateur="192.168.123.100",
+        hypervisor_gandal_ctl="/usr/local/bin/gandal-ctl",
+        hypervisor_gandal_ctl_conf="/etc/gandal/gandal-ctl.conf")
+    lancer = _executeur_hyperviseur(reglages)
+    lancer(["gandal-ctl", "creer", "vm 01; reboot", "-y"], 10)
+    lancer(["xe", "vm-list", "name-label=vm 01; reboot"], 10)
+    assert vus[0] == ["/usr/local/bin/gandal-ctl", "-c", "/etc/gandal/gandal-ctl.conf",
+                      "creer", "vm 01; reboot", "-y"]
+    assert "StrictHostKeyChecking=yes" in vus[1]
+    assert vus[1][-1] == "xe vm-list 'name-label=vm 01; reboot'"

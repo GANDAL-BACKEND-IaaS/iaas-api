@@ -304,7 +304,17 @@ class XcpNgHypervisor(HypervisorPort):
             # ON ARRETE AVANT DE DETRUIRE. « vm-destroy » sur une VM qui tourne
             # est refuse par XAPI, et un « --force » ici detruirait une VM que
             # quelqu un utilise peut-etre a cet instant.
-            await self._xe("vm-shutdown", f"uuid={ref.vm_id}", delai=180.0)
+            try:
+                await self._xe("vm-shutdown", f"uuid={ref.vm_id}", delai=180.0)
+            except HypervisorError as e:
+                # SANS AGENT INVITE, L ARRET PROPRE EST IMPOSSIBLE (« lacks the
+                # feature ») : premier demarrage rate, boucle de redemarrage.
+                # On va DETRUIRE la VM, donc on force — ici seulement, jamais
+                # pour un simple arret demande par l usager.
+                logger.warning("arret propre impossible pour %s (%s) : arret force",
+                               ref.vm_id, e)
+                await self._xe("vm-shutdown", f"uuid={ref.vm_id}", "force=true",
+                               delai=180.0)
         # LES DISQUES SONT RELEVES AVANT : « vm-uninstall » ne detruit que ceux
         # crees AVEC la VM (le systeme, issu du clone). Le disque de donnees et
         # la graine, ajoutes apres, survivraient en orphelins (mesure du 7

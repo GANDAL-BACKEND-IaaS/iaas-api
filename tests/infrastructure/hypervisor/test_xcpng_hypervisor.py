@@ -361,3 +361,39 @@ async def test_detruire_retire_aussi_les_disques_ajoutes_apres():
     assert f"xe vdi-destroy uuid={DONNEES}" in vus
     assert f"xe vdi-destroy uuid={GRAINE}" not in vus      # deja parti avec la VM
     assert vus.index(f"xe vm-uninstall uuid={UUID} force=true") < vus.index(f"xe vdi-destroy uuid={DONNEES}")
+
+
+async def test_detruire_force_l_arret_d_une_vm_sans_agent():
+    """Sans agent invite, vm-shutdown echoue : la destruction force l arret."""
+    vus = []
+
+    def executeur(argv, delai):
+        j = " ".join(argv)
+        vus.append(j)
+        if "param-name=power-state" in j:
+            return 0, "running", ""
+        if j == f"xe vm-shutdown uuid={UUID}":
+            return 1, "", "You attempted an operation on a VM which lacks the feature."
+        return 0, "", ""
+
+    await XcpNgHypervisor(executeur).delete_vm(VmRef(UUID))
+    assert f"xe vm-shutdown uuid={UUID} force=true" in vus
+    assert vus.index(f"xe vm-shutdown uuid={UUID} force=true") < vus.index(f"xe vm-uninstall uuid={UUID} force=true")
+
+
+async def test_arreter_ne_force_jamais():
+    """L arret demande par l usager reste propre : pas de force=true."""
+    vus = []
+
+    def executeur(argv, delai):
+        j = " ".join(argv)
+        vus.append(j)
+        if "param-name=power-state" in j:
+            return 0, "running", ""
+        if "vm-shutdown" in j:
+            return 1, "", "lacks the feature"
+        return 0, "", ""
+
+    with pytest.raises(HypervisorError):
+        await XcpNgHypervisor(executeur).power(VmRef(UUID), PowerAction.STOP)
+    assert not any("force=true" in c for c in vus)

@@ -60,6 +60,7 @@ class KeycloakConfig:
     accepted_clients: frozenset[str]  # « azp » admis : l'API, le portail, la CLI...
     admin_role: str = "admin"
     audience: str = "gandal-backend"  # vide : pas de controle d'audience
+    admin_acr: str = "2"              # niveau exige pour le role admin ; vide : aucun
     verify: str | bool = True         # chemin de l'autorite GANDAL, ou True
     timeout: float = 10.0
     jwks_ttl: float = 300.0
@@ -229,13 +230,26 @@ class KeycloakIamClient(FakeIamClient):
 
     def _identity_from_claims(self, c: dict[str, Any]) -> Identity:
         roles = set((c.get("realm_access") or {}).get("roles") or ())
+        # LE ROLE ADMIN SE MERITE PAR LE SECOND FACTEUR. Un compte admin connecte
+        # par le client du portail (acr=1) entre comme simple utilisateur ; il
+        # faut passer par « gandal-admin », qui demande acr_values=2. Sans cette
+        # regle, le mot de passe seul d'un admin ouvrirait toute la plateforme.
+        admin = self._cfg.admin_role in roles and self._niveau_suffisant(c.get("acr"))
         return Identity(
             user_id=c["sub"],
             email=(c.get("email") or c.get("preferred_username") or "").lower(),
             first_name=c.get("given_name") or "",
             last_name=c.get("family_name") or "",
-            role=GlobalRole.ADMIN if self._cfg.admin_role in roles else GlobalRole.USER,
+            role=GlobalRole.ADMIN if admin else GlobalRole.USER,
         )
+
+    def _niveau_suffisant(self, acr: Any) -> bool:
+        if not self._cfg.admin_acr:
+            return True
+        try:
+            return int(str(acr)) >= int(self._cfg.admin_acr)
+        except (TypeError, ValueError):
+            return False
 
     def _identity_from_rep(self, rep: dict[str, Any]) -> Identity:
         admin = self._is_admin(rep["id"])

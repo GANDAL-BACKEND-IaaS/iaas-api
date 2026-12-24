@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     keycloak_accepted_clients: str = "iaas-api,gandal-frontend,gandal-admin,gandal-cli"
     keycloak_admin_role: str = "admin"
     keycloak_audience: str = "gandal-backend"   # audience exigee dans le jeton
+    keycloak_admin_acr: str = "2"   # le role admin exige un jeton obtenu avec le second facteur
     keycloak_ca_file: str = ""   # autorite GANDAL ; vide = magasin du systeme
 
     # ─── service de DECISION et de QUOTA (distinct de l'IAM d'identité) ──────

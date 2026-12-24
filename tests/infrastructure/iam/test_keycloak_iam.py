@@ -55,12 +55,14 @@ def _jwk(cle, kid):
 
 
 def jeton(sub=ALICE, *, cle=CLE, kid="k1", iss=ISS, azp="gandal-frontend", exp=300,
-          roles=("user",), email="alice@x.cm", aud=("account", "gandal-backend", "gandal-iam")):
+          roles=("user",), email="alice@x.cm", aud=("account", "gandal-backend", "gandal-iam"),
+          acr="1"):
     now = int(time.time())
     claims = {
         "sub": sub, "iss": iss, "azp": azp, "typ": "Bearer", "iat": now, "exp": now + exp,
         "email": email, "given_name": "Alice", "family_name": "Ngono",
         "realm_access": {"roles": list(roles)},
+        "acr": acr,
     }
     if aud is not None:
         claims["aud"] = list(aud) if not isinstance(aud, str) else aud
@@ -138,8 +140,13 @@ def test_jeton_valide_donne_l_identite(kiam):
         ALICE, "alice@x.cm", "Alice", GlobalRole.USER)
 
 
-def test_le_role_admin_du_realm_donne_le_role_global(kiam):
-    assert kiam.decode(jeton(ROOT, roles=("user", "admin"))).role == GlobalRole.ADMIN
+def test_le_role_admin_du_realm_donne_le_role_global_avec_le_second_facteur(kiam):
+    assert kiam.decode(jeton(ROOT, roles=("user", "admin"), acr="2")).role == GlobalRole.ADMIN
+
+
+@pytest.mark.parametrize("acr", ["1", None, "abc"])
+def test_admin_sans_second_facteur_reste_utilisateur(kiam, acr):
+    assert kiam.decode(jeton(ROOT, roles=("user", "admin"), acr=acr)).role == GlobalRole.USER
 
 
 @pytest.mark.parametrize("modif", [

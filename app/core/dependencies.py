@@ -69,6 +69,7 @@ def get_iam() -> IamPort:
                 ),
                 admin_role=settings.keycloak_admin_role,
                 audience=settings.keycloak_audience,
+                admin_acr=settings.keycloak_admin_acr,
                 verify=settings.keycloak_ca_file or True,
             ),
             known_rights=load_rights_catalog().right_codes,

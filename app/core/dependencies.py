@@ -97,27 +97,41 @@ def get_iam() -> IamPort:
     return client
 
 
-def _ssh_coordinateur(settings) -> Callable[[list[str], float], tuple[int, str, str]]:
-    """L executeur SSH vers le coordinateur. Synchrone : il part dans un fil.
+def _executeur_hyperviseur(settings) -> Callable[[list[str], float], tuple[int, str, str]]:
+    """L executeur de l adaptateur XCP-ng. Synchrone : il part dans un fil.
+
+    « gandal-ctl » tourne ICI : la dom0 n a que Python 3.6. Il joint lui-meme
+    les hyperviseurs par la cle filtree, que sa configuration nomme. Les « xe »
+    de l adaptateur partent vers le coordinateur par la MEME cle.
 
     « BatchMode=yes » : jamais d invite de mot de passe. Un backend qui
     attendrait une saisie se figerait sans que rien ne le dise.
     """
     import subprocess
 
+    epinglage = (["-o", f"UserKnownHostsFile={settings.hypervisor_known_hosts}",
+                  "-o", "StrictHostKeyChecking=yes"]
+                 if settings.hypervisor_known_hosts
+                 else ["-o", "StrictHostKeyChecking=accept-new"])
     base = [
-        "ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+        "ssh", "-o", "BatchMode=yes", *epinglage,
         "-o", f"ConnectTimeout={int(settings.decision_timeout_seconds) or 5}",
-        "-i", settings.hypervisor_cle_ssh,
+        "-o", "IdentitiesOnly=yes", "-i", settings.hypervisor_cle_ssh,
         f"{settings.hypervisor_utilisateur}@{settings.hypervisor_coordinateur}",
     ]
 
     def lancer(argv: list[str], delai: float) -> tuple[int, str, str]:
-        # LES ARGUMENTS SONT CITES UN PAR UN. Sans ca, un nom de VM contenant
-        # une espace ou un point-virgule deviendrait une seconde commande sur
-        # le coordinateur — qui tourne en root.
-        distant = shlex.join(argv)
-        r = subprocess.run(base + [distant], capture_output=True, text=True,
+        if argv and argv[0] == "gandal-ctl":
+            # LOCAL, et sans shell : la liste part telle quelle a execve.
+            commande = [settings.hypervisor_gandal_ctl,
+                        "-c", settings.hypervisor_gandal_ctl_conf, *argv[1:]]
+        else:
+            # LES ARGUMENTS SONT CITES UN PAR UN. Sans ca, un nom de VM
+            # contenant une espace ou un point-virgule deviendrait une seconde
+            # commande. Le filtre de la dom0 n a pas de shell non plus, mais une
+            # seule barriere n en est pas deux.
+            commande = base + [shlex.join(argv)]
+        r = subprocess.run(commande, capture_output=True, text=True,
                            timeout=delai)
         return r.returncode, r.stdout, r.stderr
 
@@ -130,7 +144,7 @@ def get_hypervisor() -> HypervisorPort:
     settings = get_settings()
     if settings.hypervisor_backend == "xcpng":
         return XcpNgHypervisor(
-            _ssh_coordinateur(settings),
+            _executeur_hyperviseur(settings),
             hote_par_defaut=settings.hypervisor_hote_defaut,
             reseau_par_defaut=settings.hypervisor_reseau_defaut,
             autorite_ssh=settings.hypervisor_autorite_ssh,

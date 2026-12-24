@@ -302,4 +302,9 @@ class XcpNgHypervisor(HypervisorPort):
             # est refuse par XAPI, et un « --force » ici detruirait une VM que
             # quelqu un utilise peut-etre a cet instant.
             await self._xe("vm-shutdown", f"uuid={ref.vm_id}", delai=180.0)
-        await self._xe("vm-destroy", f"uuid={ref.vm_id}", delai=120.0)
+        # « vm-uninstall », PAS « vm-destroy » : « vm-destroy » retire la VM et
+        # laisse TOUS ses disques en orphelins sur le stockage. « vm-uninstall »
+        # detruit avec elle les disques qu elle est seule a utiliser. Le filtre
+        # de la dom0 ne l accepte que sur une VM creee par cette cle.
+        await self._xe("vm-uninstall", f"uuid={ref.vm_id}", "force=true",
+                       delai=300.0)

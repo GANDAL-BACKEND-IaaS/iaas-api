@@ -100,15 +100,23 @@ class Settings(BaseSettings):
     # Il faut en plus un acces SSH au coordinateur, qui n a rien a faire dans
     # un defaut : une cle, un hote, un compte.
     hypervisor_backend: str = "fake"           # fake | xcpng
-    # Le coordinateur du pool. C est LUI qui porte « gandal-ctl » et « xe ».
+    # « gandal-ctl » TOURNE ICI, a cote du backend (24 decembre 2026) : la dom0
+    # n a que Python 3.6, ou il ne s execute pas. Lui et les « xe » du backend
+    # joignent le coordinateur par UNE cle, que la dom0 force vers
+    # « gandal-filtre-api » (depot GANDAL, iam/filtre-dom0) : lectures libres,
+    # ecritures sur les seules VM que cette cle a creees.
     hypervisor_coordinateur: str = "192.168.123.100"
     hypervisor_utilisateur: str = "root"
     hypervisor_cle_ssh: str = "/etc/gandal/cle-coordinateur"
+    # Les cles d hote des dom0, epinglees. Vide : « accept-new », a eviter.
+    hypervisor_known_hosts: str = "/etc/gandal/hyperviseurs.known_hosts"
+    hypervisor_gandal_ctl: str = "/usr/local/bin/gandal-ctl"
+    hypervisor_gandal_ctl_conf: str = "/etc/gandal/gandal-ctl.conf"
     hypervisor_hote_defaut: str = "emilia"
     hypervisor_reseau_defaut: str = "GESTION"
     # L autorite SSH posee dans la graine des VM creees. Vide, les VM naissent
     # avec une cle permanente et IAM n est jamais consulte pour y entrer.
-    hypervisor_autorite_ssh: str = "/etc/gandal-ssh-ca/autorite.pub"
+    hypervisor_autorite_ssh: str = "/etc/gandal/autorite-ssh.pub"
     hypervisor_acces: str = "cle+certificat"   # cle+certificat | certificat
     # ─── LE RESEAU ──────────────────────────────────────────────────────────
     # « fake » : la memoire locale. « agent » : l agent du groupe Reseau

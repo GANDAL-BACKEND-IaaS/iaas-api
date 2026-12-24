@@ -68,6 +68,7 @@ def get_iam() -> IamPort:
                     c.strip() for c in settings.keycloak_accepted_clients.split(",") if c.strip()
                 ),
                 admin_role=settings.keycloak_admin_role,
+                audience=settings.keycloak_audience,
                 verify=settings.keycloak_ca_file or True,
             ),
             known_rights=load_rights_catalog().right_codes,

@@ -55,13 +55,15 @@ def _jwk(cle, kid):
 
 
 def jeton(sub=ALICE, *, cle=CLE, kid="k1", iss=ISS, azp="gandal-frontend", exp=300,
-          roles=("user",), email="alice@x.cm"):
+          roles=("user",), email="alice@x.cm", aud=("account", "gandal-backend", "gandal-iam")):
     now = int(time.time())
     claims = {
         "sub": sub, "iss": iss, "azp": azp, "typ": "Bearer", "iat": now, "exp": now + exp,
         "email": email, "given_name": "Alice", "family_name": "Ngono",
         "realm_access": {"roles": list(roles)},
     }
+    if aud is not None:
+        claims["aud"] = list(aud) if not isinstance(aud, str) else aud
     return jwt.encode(claims, cle, algorithm="RS256", headers={"kid": kid})
 
 
@@ -145,10 +147,16 @@ def test_le_role_admin_du_realm_donne_le_role_global(kiam):
     {"iss": "https://ailleurs/realms/gandal"},
     {"azp": "client-inconnu"},          # demande par un client non nomme
     {"kid": "inconnu"},
+    {"aud": ("account", "gandal-iam")},  # emis pour un autre service du realm
+    {"aud": None},
 ])
 def test_jeton_refuse(kiam, modif):
     with pytest.raises(InvalidToken):
         kiam.decode(jeton(**modif))
+
+
+def test_audience_en_chaine_simple(kiam):
+    assert kiam.decode(jeton(aud="gandal-backend")).user_id == ALICE
 
 
 def test_jeton_expire(kiam):

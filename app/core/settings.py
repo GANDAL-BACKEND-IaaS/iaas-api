@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     # portail), et les clients publics du realm.
     keycloak_accepted_clients: str = "iaas-api,gandal-frontend,gandal-admin,gandal-cli"
     keycloak_admin_role: str = "admin"
+    keycloak_audience: str = "gandal-backend"   # audience exigee dans le jeton
     keycloak_ca_file: str = ""   # autorite GANDAL ; vide = magasin du systeme
 
     # ─── service de DECISION et de QUOTA (distinct de l'IAM d'identité) ──────

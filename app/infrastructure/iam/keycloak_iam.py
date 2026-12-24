@@ -59,6 +59,7 @@ class KeycloakConfig:
     client_secret: str
     accepted_clients: frozenset[str]  # « azp » admis : l'API, le portail, la CLI...
     admin_role: str = "admin"
+    audience: str = "gandal-backend"  # vide : pas de controle d'audience
     verify: str | bool = True         # chemin de l'autorite GANDAL, ou True
     timeout: float = 10.0
     jwks_ttl: float = 300.0
@@ -143,6 +144,14 @@ class KeycloakIamClient(FakeIamClient):
             raise InvalidToken()
         if claims.get("typ", "Bearer") != "Bearer":
             raise InvalidToken()
+        # L'AUDIENCE : le jeton doit avoir ete emis POUR cette plateforme. Les
+        # clients du portail et de la CLI la posent par un mappeur
+        # (10-realm-gandal.sh, « audiences du jeton ») ; un jeton emis pour un
+        # autre service du realm ne doit pas ouvrir cette API.
+        if self._cfg.audience:
+            aud = claims.get("aud") or []
+            if self._cfg.audience not in ([aud] if isinstance(aud, str) else aud):
+                raise InvalidToken()
         identity = self._identity_from_claims(claims)
         self._remember(identity)
         return identity

@@ -322,3 +322,42 @@ def test_executeur_lance_gandal_ctl_en_local_et_xe_par_ssh(monkeypatch):
                       "creer", "vm 01; reboot", "-y"]
     assert "StrictHostKeyChecking=yes" in vus[1]
     assert vus[1][-1] == "xe vm-list 'name-label=vm 01; reboot'"
+
+
+async def test_creer_passe_le_nom_par_l_option_nom():
+    """« gandal-ctl creer » exige « --nom » ; un nom positionnel est refuse."""
+    lancees, appels = [], {"n": 0}
+
+    def executeur(argv, delai):
+        lancees.append(list(argv))
+        if argv[:2] == ["xe", "vm-list"]:
+            appels["n"] += 1
+            return 0, ("" if appels["n"] == 1 else UUID), ""
+        return 0, "", ""
+
+    await XcpNgHypervisor(executeur).create_vm(SPEC)
+    creer = next(a for a in lancees if "creer" in a)
+    i = creer.index("creer")
+    assert creer[i + 1:i + 3] == ["--nom", SPEC.name]
+
+
+async def test_detruire_retire_aussi_les_disques_ajoutes_apres():
+    """vm-uninstall laisse le disque de donnees et la graine : on les detruit nommement."""
+    DONNEES, GRAINE = "d" * 8 + "-0000-0000-0000-" + "0" * 12, "e" * 8 + "-0000-0000-0000-" + "0" * 12
+    vus = []
+
+    def executeur(argv, delai):
+        vus.append(" ".join(argv))
+        j = " ".join(argv)
+        if "param-name=power-state" in j:
+            return 0, "halted", ""
+        if argv[1] == "vbd-list":
+            return 0, f"{DONNEES},{GRAINE}", ""
+        if argv[1] == "vdi-list":
+            return 0, (DONNEES if DONNEES in j else ""), ""
+        return 0, "", ""
+
+    await XcpNgHypervisor(executeur).delete_vm(VmRef(UUID))
+    assert f"xe vdi-destroy uuid={DONNEES}" in vus
+    assert f"xe vdi-destroy uuid={GRAINE}" not in vus      # deja parti avec la VM
+    assert vus.index(f"xe vm-uninstall uuid={UUID} force=true") < vus.index(f"xe vdi-destroy uuid={DONNEES}")

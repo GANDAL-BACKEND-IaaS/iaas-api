@@ -180,7 +180,10 @@ class XcpNgHypervisor(HypervisorPort):
             return VmRef(existante, await self._ip_de(existante))
 
         profil = profil_pour(spec)
-        argv = [self.ctl, "creer", spec.name,
+        # « --nom », PAS un argument positionnel : « gandal-ctl creer » refuse
+        # tout appel sans lui. Mesure le 24 decembre 2026 au premier essai sur
+        # le vrai pool ; le faux executeur des tests acceptait n importe quoi.
+        argv = [self.ctl, "creer", "--nom", spec.name,
                 "--profil", profil,
                 "--hote", self.hote,
                 "--reseau", self.reseau,
@@ -302,9 +305,27 @@ class XcpNgHypervisor(HypervisorPort):
             # est refuse par XAPI, et un « --force » ici detruirait une VM que
             # quelqu un utilise peut-etre a cet instant.
             await self._xe("vm-shutdown", f"uuid={ref.vm_id}", delai=180.0)
+        # LES DISQUES SONT RELEVES AVANT : « vm-uninstall » ne detruit que ceux
+        # crees AVEC la VM (le systeme, issu du clone). Le disque de donnees et
+        # la graine, ajoutes apres, survivraient en orphelins (mesure du 7
+        # decembre 2026). On les detruit donc nommement ensuite.
+        brut = await self._xe("vbd-list", f"vm-uuid={ref.vm_id}", "type=Disk",
+                              "params=vdi-uuid", "--minimal")
+        disques = [d.strip() for d in brut.split(",") if d.strip()]
         # « vm-uninstall », PAS « vm-destroy » : « vm-destroy » retire la VM et
         # laisse TOUS ses disques en orphelins sur le stockage. « vm-uninstall »
         # detruit avec elle les disques qu elle est seule a utiliser. Le filtre
         # de la dom0 ne l accepte que sur une VM creee par cette cle.
         await self._xe("vm-uninstall", f"uuid={ref.vm_id}", "force=true",
                        delai=300.0)
+        for disque in disques:
+            if not await self._xe("vdi-list", f"uuid={disque}", "--minimal"):
+                continue                      # parti avec la VM
+            try:
+                await self._xe("vdi-destroy", f"uuid={disque}", delai=120.0)
+            except HypervisorError as e:
+                # LA VM EST DEJA DETRUITE : on ne leve pas, on le dit. Un disque
+                # que le filtre de la dom0 refuse n a pas ete cree par l API, et
+                # ce n est pas a elle de le detruire.
+                logger.warning("VM %s detruite, disque %s laisse : %s",
+                               ref.vm_id, disque, e)
